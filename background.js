@@ -1460,6 +1460,31 @@ async function pocketPollOnce() {
     keepListening = true;
     if (!job) return;                       // idle timeout — nothing waiting
 
+    // Content Autopilot (autopilot.99dfy.com) also asks this computer for a
+    // channel's whole video list: the same in-browser playlist reader the
+    // Batch tab uses (playlist.js), in a background tab. Only Mosh's own
+    // device is ever sent these; older versions never see kind:'list'.
+    if (job.kind === 'list' && job.listId) {
+      await bumpPocketStats({ lastAt: Date.now(), lastTitle: 'Reading a channel video list…' });
+      let r;
+      try { r = await expandPlaylist(job.listId); }
+      catch (e) { r = { ok: false, error: (e && e.message) || 'Playlist read failed' }; }
+      const vids = (r && r.ok && Array.isArray(r.videos)) ? r.videos : [];
+      try {
+        await fetch(`${POCKET_BACKEND}/api/desktop/result`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            deviceId, jobId: job.id, ok: vids.length > 0,
+            videos: vids.map((v) => ({ id: v.id, title: v.title || '' })),
+            error: vids.length ? '' : ((r && r.error) || 'No videos found in that list.'),
+          }),
+        });
+      } catch (e) { return; }
+      await bumpPocketStats({ lastAt: Date.now(), lastTitle: `Read a video list (${vids.length} videos)` });
+      return;
+    }
+
     await bumpPocketStats({ lastAt: Date.now(), lastTitle: `Working on ${job.videoId}…` });
 
     // Reuse the exact scraper the popup and the Tella loop use. It opens the
